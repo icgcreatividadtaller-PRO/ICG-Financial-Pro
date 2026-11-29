@@ -243,19 +243,6 @@ tbody td{padding:13px 16px;vertical-align:middle;font-size:19px;color:var(--text
 .td-pos{color:var(--cyan);font-family:var(--mono);font-weight:600;}
 .td-neg{color:var(--red);font-family:var(--mono);}
 .td-num{font-family:var(--mono);}
-/* Cargar Factura de Compra: foto/PDF al lado del formulario + campos que el sistema no pudo leer */
-/* Esta ventana tiene listas desplegables que se usan mucho: se quita el "flote" continuo (sube y baja 7px) porque
-   al moverse la ventana, el navegador mueve la lista abierta bajo el cursor y la opción marcada salta de un suplidor a otro. */
-#fc-modal-box{animation:modalFadeIn .25s ease forwards !important;}
-.fc-split{display:grid;grid-template-columns:minmax(240px,5fr) 7fr;gap:20px;align-items:start;}
-.fc-img{max-height:min(560px,calc(100vh - 200px));overflow:auto;border:1px solid rgba(129,140,248,.3);border-radius:8px;background:#0a0f24;cursor:zoom-in;}
-.fc-img img{display:block;width:100%;height:auto;}
-.fc-img.zoom{cursor:zoom-out;}
-.fc-img.zoom img{width:220%;max-width:none;}
-.fc-img-nota{font-size:12px;color:#6b7a99;margin-top:6px;}
-.fc-aviso{background:rgba(245,158,11,.08);border:1px solid rgba(245,158,11,.4);border-radius:8px;padding:10px 14px;margin-bottom:14px;font-size:14px;color:#f5c978;line-height:1.5;}
-.fc-dudoso{border-color:#f59e0b !important;box-shadow:0 0 0 1px rgba(245,158,11,.5);}
-@media(max-width:900px){.fc-split{grid-template-columns:1fr;}.fc-img{max-height:260px;}}
 
 /* ── TABLAS EN PANTALLAS CHICAS (laptops) ──
    1) Letras y espacios más compactos para que quepan más columnas.
@@ -2881,7 +2868,7 @@ function cargarLibreria(nombre){
 <!-- ══ CARGAR FACTURA DE VENTA (lectura de PDF + extracción automática) ══ -->
 <!-- ══ CARGAR FACTURA DE COMPRA (factura de un suplidor → Egresos o CxP, según cómo se pagó) ══ -->
 <div class="modal-overlay" id="cargarFacturaCompraModal">
-  <div class="modal" id="fc-modal-box" style="max-width:640px;border-color:rgba(129,140,248,.4);">
+  <div class="modal" style="max-width:640px;border-color:rgba(129,140,248,.4);">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
       <h2 style="font-size:16px;color:#e8eeff;text-transform:uppercase;letter-spacing:.05em;">📄 Cargar Factura de Compra</h2>
       <button class="modal-close" onclick="closeFacturaCompraModal()">✕</button>
@@ -8439,9 +8426,7 @@ function onFcCategoriaChange(){
   if(cfg){ document.getElementById('fc-subcat-label').textContent=cfg.titulo; poblarSubcategoriaMateriales('fc-subcategoria',undefined,cat); }
 }
 function resetFacturaCompraModal(){
-  if(_fc.imgUrl && _fc.imgUrl.startsWith('blob:')) URL.revokeObjectURL(_fc.imgUrl);
   _fc = {};
-  const bx=document.getElementById('fc-modal-box'); if(bx) bx.style.maxWidth='640px';
   document.getElementById('fc-file-input').value='';
   document.getElementById('fc-step-upload').style.display='';
   document.getElementById('fc-step-processing').style.display='none';
@@ -8461,37 +8446,20 @@ async function handleFacturaCompraFile(input){
   document.getElementById('fc-processing-msg').textContent='Leyendo el PDF...';
   try{
     let texto='';
-    if(_fc.imgUrl && _fc.imgUrl.startsWith('blob:')) URL.revokeObjectURL(_fc.imgUrl);
-    _fc.imgUrl=null;
     if(file.type==='application/pdf'){
       texto=await extraerTextoPDF(file);
-      let canvas=null;
       if((texto||'').trim().length<40){
         document.getElementById('fc-processing-msg').textContent='No parece tener texto — leyendo como imagen (esto puede tardar más)...';
-        canvas=await renderizarPrimeraPaginaPDF(file);
+        const canvas=await renderizarPrimeraPaginaPDF(file);
         await cargarLibreria('ocr');
         const {data:{text}}=await Tesseract.recognize(canvas,'spa');
         texto=text;
       }
-      // Vista previa del PDF al lado del formulario (si falla, simplemente no se muestra)
-      try{ if(!canvas) canvas=await renderizarPrimeraPaginaPDF(file); _fc.imgUrl=canvas.toDataURL('image/jpeg',.8); }catch(e){ console.warn('Sin vista previa',e); }
     } else {
-      _fc.imgUrl=URL.createObjectURL(file);
-      document.getElementById('fc-processing-msg').textContent='Preparando la imagen...';
-      let pre=null;
-      try{ pre=await preprocesarImagenParaOCR(file); }catch(e){ console.warn('Sin preproceso de imagen',e); }
       document.getElementById('fc-processing-msg').textContent='Leyendo imagen...';
       await cargarLibreria('ocr');
-      const leer=async src=>{ const {data:{text}}=await Tesseract.recognize(src,'spa'); return text; };
-      texto=await leer(pre||file);
-      // Si con la imagen preparada quedaron datos sin leer, se intenta también con la original y se queda la mejor lectura
-      if(pre && puntajeParseCompra(parseFacturaCompra(texto))<6){
-        document.getElementById('fc-processing-msg').textContent='Reintentando con la imagen original...';
-        try{
-          const t2=await leer(file);
-          if(puntajeParseCompra(parseFacturaCompra(t2))>puntajeParseCompra(parseFacturaCompra(texto))) texto=t2;
-        }catch(e){ console.warn(e); }
-      }
+        const {data:{text}}=await Tesseract.recognize(file,'spa');
+      texto=text;
     }
     onFacturaCompraTextoListo(texto);
   }catch(err){
@@ -8505,163 +8473,26 @@ async function handleFacturaCompraFile(input){
 // a diferencia de las facturas de venta propias, que siempre salen del mismo molde).
 // Por eso los patrones aquí son más flexibles, y el nombre del proveedor se resuelve
 // buscándolo en el directorio en vez de tratar de extraerlo de un campo sin etiqueta fija.
-const MI_RNC_EMPRESA='133220849'; // RNC de ICG: nunca es el del suplidor
-function soloDigitos(x){ return String(x||'').replace(/\D/g,''); }
-const _r2=x=>Math.round(x*100)/100;
-
-// Descripción: primera línea de la tabla de productos (debajo del encabezado "Descripción").
-// Si el encabezado no se pudo leer (foto mala) no inventa nada: devuelve null.
-function extraerDescripcionCompra(t){
-  const lines=(t||'').split(/\n/);
-  const i=lines.findIndex(l=>/Descripci[oó]n/i.test(l) && /(Cantidad|Cant\b|Precio|Valor|U\/M|Importe)/i.test(l));
-  if(i<0) return null;
-  const items=[];
-  for(let j=i+1;j<lines.length && items.length<6;j++){
-    const l=lines[j].trim(); if(!l) continue;
-    if(/^[\s|\[]*(Sub[\s-]?[tl]otal|Total|Monto|ITBIS|Descuento|Condici|Observ)/i.test(l)) break;
-    const d=l.replace(/^[\s|\[\]]*[\d.,]+\s+(?=[A-Za-zÁ-ú])/,'')
-             .replace(/(\s+[\d,]+\.\d{2}){1,5}[\s|\]]*$/,'')
-             .replace(/[|\[\]]+/g,' ').replace(/\s+/g,' ').trim();
-    if(/[A-Za-zÁ-ú]{3}/.test(d) && d.length>=4) items.push(d);
-  }
-  if(!items.length) return null;
-  return (items[0]+(items.length>1?` (+${items.length-1} más)`:'')).slice(0,80);
-}
-
 function parseFacturaCompra(texto){
   const t=texto||'';
-  const out={ncf:null,numFactura:null,proveedorRNC:null,proveedorNombre:null,fechaEmision:null,fechaVencimiento:null,
-             condicionPago:null,descripcion:null,subtotal:null,itbis:null,total:null,esECF:false,derivado:null};
+  const out={ncf:null,numFactura:null,proveedorRNC:null,fechaEmision:null,fechaVencimiento:null,
+             condicionPago:null,descripcion:null,subtotal:null,itbis:null,total:null};
   let m;
-  const num=x=>parseFloat(String(x).replace(/,/g,''));
-  // NCF: primero el patrón clásico; si no, el e-NCF suelto (E + 12 dígitos), tolerando letras que el OCR confunde con números
   m=t.match(/NCF\.?\s*:?\s*([A-Z]\d{10,15})/i); if(m) out.ncf=m[1].toUpperCase();
-  if(!out.ncf){ m=t.match(/\b(E\d{12})\b/); if(m) out.ncf=m[1]; }
-  if(!out.ncf){
-    m=t.match(/e-?\s*NCF\.?\s*[:;]?\s*(E[0-9OIl|]{12})/i);
-    if(m) out.ncf=m[1].toUpperCase().replace(/O/g,'0').replace(/[IL|]/g,'1');
-  }
-  out.esECF=/^E\d{12}$/.test(out.ncf||'');
-  // N° de factura: en e-CF viene como "Nº Doc. interno"
-  if(out.esECF){ m=t.match(/N.{0,2}\s*Doc[.,]?\s*interno\s*[:;,]?\s*([A-Z0-9][A-Z0-9\-]{3,19})/i); if(m) out.numFactura=m[1].toUpperCase(); }
-  if(!out.numFactura){ m=t.match(/(?:N[uú]m(?:ero)?\.?\s*(?:de\s*)?Factura|Factura\s*(?:No\.?|N[uú]m\.?)?)\s*:?\s*#?\s*(\d{3,})/i); if(m) out.numFactura=m[1]; }
-  // RNC del suplidor: el primero que no sea el tuyo ni esté dentro del bloque COMPRADOR (el sello trae el mismo RNC en otro formato)
-  const iComp=t.search(/COMPRADOR/i);
-  const reRnc=/R[NIU]C(?:\s*\/\s*C[eé]dula)?\.?\s*[:;]?\s*(\d[\d\-]{7,13})/gi; let mm;
-  while((mm=reRnc.exec(t))){
-    const d=soloDigitos(mm[1]);
-    if(d.length!==9 && d.length!==11) continue;
-    if(d===MI_RNC_EMPRESA) continue;
-    if(iComp>=0 && mm.index>=iComp && mm.index<iComp+160) continue;
-    out.proveedorRNC=d; break;
-  }
-  // Respaldo: si el OCR dañó la palabra "RNC", se toma un número suelto de 9 dígitos de la cabecera (antes del bloque comprador)
-  if(!out.proveedorRNC){
-    const cab0=iComp>0?t.slice(0,iComp):t.slice(0,700);
-    for(const x of cab0.matchAll(/(?<![\d\-.,])(\d{9})(?![\d])/g)){ if(x[1]!==MI_RNC_EMPRESA){ out.proveedorRNC=x[1]; break; } }
-  }
-  // Nombre del suplidor: primera razón social (…SRL / SA / EIRL…) de la cabecera, antes del bloque comprador
-  let cab=iComp>0?t.slice(0,iComp):t.slice(0,700);
-  if(cab.trim().length<15) cab=t.slice(0,700);
-  const reNom=/\b([A-ZÁÉÍÓÚÑ&][A-ZÁÉÍÓÚÑ0-9&.]*(?:[ \t]+[A-ZÁÉÍÓÚÑ0-9&.]+){0,5})[ \t]+(SRL|S\.R\.L\.?|EIRL|SAS|S\.A\.S\.?|SA|S\.A\.?)(?![A-Za-z])/;
-  for(const ln of cab.split(/\n/)){
-    const mn=ln.match(reNom); if(!mn) continue;
-    const toks=mn[1].split(/\s+/); while(toks.length>1 && toks[0].replace(/\W/g,'').length<=2) toks.shift();
-    const nombre=(toks.join(' ')+' '+mn[2]).replace(/\s+/g,' ').trim();
-    if(nombre.length>=7 && !/ICG\b/.test(nombre)){ out.proveedorNombre=nombre; break; }
-  }
-  // Fechas
-  m=t.match(/Fecha\s*(?:de\s*)?Emisi.{1,2}n\.?\s*[:;]?\s*(\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4})/i); if(m) out.fechaEmision=fechaAISO(m[1]);
-  // En el e-CF "Fecha/Vencimiento secuencia" es la vigencia del número fiscal, NO la fecha de pago: se ignora.
-  if(!out.esECF){
-    m=t.match(/Fecha\s*(?:de\s*)?Vencim(?:iento)?\.?\s*:?\s*(\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4})/i); if(m) out.fechaVencimiento=fechaAISO(m[1]);
-  }
+  m=t.match(/(?:N[uú]m(?:ero)?\.?\s*(?:de\s*)?Factura|Factura\s*(?:No\.?|N[uú]m\.?)?)\s*:?\s*#?\s*(\d{3,})/i); if(m) out.numFactura=m[1];
+  m=t.match(/RNC\.?\s*:?\s*(\d[\d\-]{7,})/i); if(m) out.proveedorRNC=m[1];
+  m=t.match(/Fecha\s*(?:de\s*)?Emisi[oó]n\.?\s*:?\s*(\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4})/i); if(m) out.fechaEmision=fechaAISO(m[1]);
+  m=t.match(/Fecha\s*(?:de\s*)?Vencim(?:iento)?\.?\s*:?\s*(\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4})/i); if(m) out.fechaVencimiento=fechaAISO(m[1]);
   m=t.match(/Condic(?:i[oó]n)?\.?\s*(?:de\s*)?Pago\s*:?\s*([A-Za-zÀ-ÿ0-9 ]{4,24})/i); if(m) out.condicionPago=m[1].trim();
-  // Montos. e-CF: Subtotal Gravado (+ Exento). Tolera "Sublotal" y similares del OCR.
-  const subs=[...t.matchAll(/Sub[\s-]?[tl]otal\s*(Gravado|Exento|No\s*Facturable)?[^\d\n]{0,22}?([\d,]+\.\d{2})/gi)];
-  if(subs.length){
-    const tipados=subs.filter(x=>x[1]&&/Gravado|Exento/i.test(x[1]));
-    out.subtotal = tipados.length ? _r2(tipados.reduce((a,x)=>a+num(x[2]),0)) : num(subs[0][2]);
-  }
-  m=t.match(/Total\s*I[TI]?BIS[^\d\n]{0,14}?([\d,]+\.\d{2})/i) || t.match(/\bI[TI]?BIS(?:\s*\(?\d+%\)?)?\s*:?\s*(?:RD\$)?\s*([\d,]+\.\d{2})/i);
-  if(m) out.itbis=num(m[1]);
+  m=t.match(/Sub[\s-]?Total\s*:?\s*(?:RD\$)?\s*([\d,]+\.\d{2})/i); if(m) out.subtotal=parseFloat(m[1].replace(/,/g,''));
+  m=t.match(/ITBIS\s*:?\s*(?:RD\$)?\s*([\d,]+\.\d{2})/i); if(m) out.itbis=parseFloat(m[1].replace(/,/g,''));
   m=t.match(/\bNETO\b\s*:?\s*(?:RD\$)?\s*([\d,]+\.\d{2})/i);
   if(!m) m=t.match(/(?<!sub[\s-]?)\bTotal\b\s*(?:a\s*Pagar)?\s*:?\s*(?:RD\$)?\s*([\d,]+\.\d{2})/i);
   if(!m) m=t.match(/Monto\s*Total\s*:?\s*(?:RD\$)?\s*([\d,]+\.\d{2})/i);
-  if(m) out.total=num(m[1]);
-  // Cuadre: si falta uno de los tres montos, se calcula con los otros dos (y se avisa)
-  if(out.total!=null){
-    if(out.subtotal==null && out.itbis!=null && out.total>=out.itbis){ out.subtotal=_r2(out.total-out.itbis); out.derivado='subtotal'; }
-    else if(out.itbis==null && out.subtotal!=null && out.total>=out.subtotal){ out.itbis=_r2(out.total-out.subtotal); out.derivado='ITBIS'; }
-  } else if(out.subtotal!=null && out.itbis!=null){ out.total=_r2(out.subtotal+out.itbis); out.derivado='total'; }
-  out.descripcion=extraerDescripcionCompra(t);
+  if(m) out.total=parseFloat(m[1].replace(/,/g,''));
   out.esContado = /CONTADO/i.test(t);
   out.esCredito = /CR[EÉ]DITO/i.test(t);
   return out;
-}
-function puntajeParseCompra(p){ return ['ncf','proveedorRNC','fechaEmision','subtotal','itbis','total','descripcion'].filter(k=>p&&p[k]!=null).length; }
-
-// Prepara la foto antes del OCR: tamaño adecuado, escala de grises, y se "aplana" el fondo
-// (quita sombras, dobleces y degradados de luz) para que el texto quede oscuro sobre papel parejo.
-async function preprocesarImagenParaOCR(file){
-  let bmp;
-  try{ bmp=await createImageBitmap(file,{imageOrientation:'from-image'}); }catch(e){ bmp=await createImageBitmap(file); }
-  const L=Math.max(bmp.width,bmp.height);
-  const k=Math.min(2, 2200/L);
-  const w=Math.max(16,Math.round(bmp.width*k)), h=Math.max(16,Math.round(bmp.height*k));
-  const c=document.createElement('canvas'); c.width=w; c.height=h;
-  const ctx=c.getContext('2d',{willReadFrequently:true});
-  ctx.imageSmoothingQuality='high'; ctx.drawImage(bmp,0,0,w,h);
-  if(bmp.close) bmp.close();
-  const img=ctx.getImageData(0,0,w,h), d=img.data, n=w*h;
-  const g=new Uint8ClampedArray(n);
-  for(let i=0;i<n;i++) g[i]=(d[i*4]*299+d[i*4+1]*587+d[i*4+2]*114)/1000;
-  // Fondo: versión pequeña del gris, con "dilatación" (máximo local) para quedarse con el color del papel y no el del texto
-  const sw=Math.max(8,Math.round(w/28)), sh=Math.max(8,Math.round(h/28));
-  const gc=document.createElement('canvas'); gc.width=w; gc.height=h;
-  const gctx=gc.getContext('2d');
-  const gi=gctx.createImageData(w,h);
-  for(let i=0;i<n;i++){ const v=g[i]; gi.data[i*4]=v; gi.data[i*4+1]=v; gi.data[i*4+2]=v; gi.data[i*4+3]=255; }
-  gctx.putImageData(gi,0,0);
-  const sc=document.createElement('canvas'); sc.width=sw; sc.height=sh;
-  const sctx=sc.getContext('2d',{willReadFrequently:true});
-  sctx.imageSmoothingQuality='high'; sctx.drawImage(gc,0,0,sw,sh);
-  const sd=sctx.getImageData(0,0,sw,sh).data;
-  let bgS=new Float32Array(sw*sh);
-  for(let i=0;i<sw*sh;i++) bgS[i]=sd[i*4];
-  for(let pass=0;pass<2;pass++){
-    const nb=new Float32Array(sw*sh);
-    for(let y=0;y<sh;y++) for(let x=0;x<sw;x++){
-      let mx=0;
-      for(let dy=-1;dy<=1;dy++) for(let dx=-1;dx<=1;dx++){
-        const yy=y+dy, xx=x+dx; if(yy<0||yy>=sh||xx<0||xx>=sw) continue;
-        const v=bgS[yy*sw+xx]; if(v>mx) mx=v;
-      }
-      nb[y*sw+x]=mx;
-    }
-    bgS=nb;
-  }
-  const bi=sctx.createImageData(sw,sh);
-  for(let i=0;i<sw*sh;i++){ const v=bgS[i]; bi.data[i*4]=v; bi.data[i*4+1]=v; bi.data[i*4+2]=v; bi.data[i*4+3]=255; }
-  sctx.putImageData(bi,0,0);
-  const bc=document.createElement('canvas'); bc.width=w; bc.height=h;
-  const bctx=bc.getContext('2d',{willReadFrequently:true});
-  bctx.imageSmoothingQuality='high'; bctx.drawImage(sc,0,0,w,h);
-  const bg=bctx.getImageData(0,0,w,h).data;
-  const hist=new Uint32Array(256);
-  const o=new Uint8ClampedArray(n);
-  for(let i=0;i<n;i++){ const b=Math.max(40,bg[i*4]); const v=Math.min(255,g[i]*255/b); o[i]=v; hist[v|0]++; }
-  // Estirar contraste: el 1% más oscuro pasa a negro; lo claro, a blanco
-  let acc=0, lo=0; for(let v=0;v<256;v++){ acc+=hist[v]; if(acc>=n*0.01){ lo=v; break; } }
-  lo=Math.min(lo,140); // con poco texto en la hoja, el 1% más oscuro ya es papel: no dejar que oscurezca el fondo
-  const hi=235, rango=Math.max(30,hi-lo);
-  for(let i=0;i<n;i++){
-    let v=(o[i]-lo)/rango; v=v<0?0:v>1?1:v;
-    v=Math.pow(v,1.3)*255;
-    d[i*4]=d[i*4+1]=d[i*4+2]=v; d[i*4+3]=255;
-  }
-  ctx.putImageData(img,0,0);
-  return c;
 }
 
 function onFacturaCompraTextoListo(texto){
@@ -8676,34 +8507,25 @@ function renderRevisionFacturaCompra(){
   const p=_fc.parsed||{};
   const wrap=document.getElementById('fc-step-review');
   wrap.style.display='';
-  // Proveedor: primero por RNC (lo más confiable), luego por nombre dentro del texto
-  const supMatch = (p.proveedorRNC && S.suplidores.find(x=>soloDigitos(x.rnc)===p.proveedorRNC))
-                || buscarEntidadEnTextoCompleto(_fc.rawText, S.suplidores, 'nombre');
-  const nuevoPre = !supMatch && !!(p.proveedorNombre || p.proveedorRNC);
-  const avisos=[];
-  if(p.derivado) avisos.push(`El <strong>${esc(p.derivado)}</strong> no se pudo leer: lo calculé con los otros dos montos. Verifícalo contra la factura.`);
-  else if(p.subtotal>0 && p.total>0 && Math.abs(p.subtotal+(p.itbis||0)-p.total)>0.02) avisos.push('Subtotal + ITBIS <strong>no da el Total</strong> que se leyó. Revisa los tres montos contra la factura.');
-  const noLeidos=[['NCF',p.ncf],['Fecha de emisión',p.fechaEmision],['Subtotal',p.subtotal],['ITBIS',p.itbis],['Total',p.total],['Descripción',p.descripcion]].filter(x=>x[1]==null||x[1]==='').map(x=>x[0]);
-  if(noLeidos.length) avisos.push('No se pudo leer: <strong>'+noLeidos.join(', ')+'</strong> (marcado en amarillo). Complétalo mirando la factura.');
-  const avisosHtml=avisos.length?`<div class="fc-aviso">${avisos.map(a=>'⚠ '+a).join('<br>')}</div>`:'';
+  const supMatch = buscarEntidadEnTextoCompleto(_fc.rawText, S.suplidores, 'nombre');
+  const gap = p.ncf ? null : null; // los NCF de facturas de compra son del proveedor — no aplica el chequeo de secuencia propio
 
-  let formHtml = `
-    <p style="font-size:15px;color:#8899bb;margin-bottom:14px;">${supMatch?`Proveedor detectado: <strong style="color:#818cf8;">${esc(supMatch.nombre)}</strong>`:(nuevoPre?`Proveedor nuevo detectado: <strong style="color:#818cf8;">${esc(p.proveedorNombre||'(revisa el nombre)')}</strong>${p.proveedorRNC?` · RNC ${esc(p.proveedorRNC)}`:''} — se creará al confirmar. Revisa que el nombre esté bien escrito.`:'No se detectó un proveedor conocido — puedes elegirlo abajo.')}</p>
-    ${avisosHtml}
+  wrap.innerHTML = `
+    <p style="font-size:15px;color:#8899bb;margin-bottom:14px;">${supMatch?`Proveedor detectado: <strong style="color:#818cf8;">${esc(supMatch.nombre)}</strong>`:'No se detectó un proveedor conocido — puedes elegirlo abajo.'}</p>
     <div class="form-grid">
       <div class="form-group" style="grid-column:span 2;"><label>Proveedor</label>
         <select id="fc-proveedor">
           <option value="">— Seleccionar —</option>
           ${[...S.suplidores].sort((a,b)=>a.nombre.localeCompare(b.nombre)).map(s=>`<option value="${s.id}" ${supMatch&&supMatch.id===s.id?'selected':''}>${esc(s.nombre)}</option>`).join('')}
-          <option value="__nuevo__" ${nuevoPre?'selected':''}>+ Crear proveedor nuevo...</option>
+          <option value="__nuevo__">+ Crear proveedor nuevo...</option>
         </select>
       </div>
-      <div class="form-group" id="fc-proveedor-nuevo-wrap" style="grid-column:span 2;${nuevoPre?'':'display:none;'}"><label>Nombre del proveedor nuevo</label><input autocomplete="off" type="text" id="fc-proveedor-nuevo" value="${esc(p.proveedorNombre||'')}"></div>
+      <div class="form-group" id="fc-proveedor-nuevo-wrap" style="grid-column:span 2;display:none;"><label>Nombre del proveedor nuevo</label><input autocomplete="off" type="text" id="fc-proveedor-nuevo"></div>
       <div class="form-group"><label>NCF</label><input autocomplete="off" type="text" id="fc-ncf" value="${esc(p.ncf||'')}"></div>
       <div class="form-group"><label>N° Factura</label><input autocomplete="off" type="text" id="fc-numfactura" value="${esc(p.numFactura||'')}"></div>
       <div class="form-group"><label>Fecha Emisión</label><input autocomplete="off" type="date" id="fc-fecha-emision" value="${esc(p.fechaEmision||today())}"></div>
       <div class="form-group"><label>Fecha Vencimiento</label><input autocomplete="off" type="date" id="fc-fecha-vencimiento" value="${esc(p.fechaVencimiento||p.fechaEmision||today())}"></div>
-      <div class="form-group" style="grid-column:span 2;"><label>Descripción</label><input autocomplete="off" type="text" id="fc-desc" value="${esc(p.descripcion||'')}"></div>
+      <div class="form-group" style="grid-column:span 2;"><label>Descripción</label><input autocomplete="off" type="text" id="fc-desc" value=""></div>
       <div class="form-group"><label>Categoría</label><select id="fc-categoria" onchange="onFcCategoriaChange()"><option value="">— Elegir —</option>${getSelectableEgrCats().map(c=>`<option value="${c.key}">${esc(c.label)}</option>`).join('')}</select></div>
       <div class="form-group" id="fc-subcat-wrap" style="display:none;"><label id="fc-subcat-label">Proceso</label><select id="fc-subcategoria"></select></div>
       <div class="form-group"><label>Subtotal (RD$)</label><input autocomplete="off" type="text" inputmode="decimal" id="fc-subtotal" value="${fmtInputNum(p.subtotal)}" oninput="formatMontoInput(this);calcFCTotales(false)"></div>
@@ -8730,20 +8552,6 @@ function renderRevisionFacturaCompra(){
       <button class="btn btn-primary" onclick="confirmarCargaFacturaCompra()">Confirmar y Registrar</button>
     </div>`;
 
-  const box=document.getElementById('fc-modal-box');
-  if(_fc.imgUrl){
-    if(box) box.style.maxWidth='1180px';
-    wrap.innerHTML=`<div class="fc-split">
-      <div><div class="fc-img" id="fc-img-box" onclick="this.classList.toggle('zoom')"><img src="${_fc.imgUrl}" alt="Factura cargada"></div><div class="fc-img-nota">Toca la imagen para acercarla o alejarla.</div></div>
-      <div>${formHtml}</div></div>`;
-  } else {
-    if(box) box.style.maxWidth='640px';
-    wrap.innerHTML=formHtml;
-  }
-  // Campos que no se pudieron leer: borde amarillo
-  [['fc-ncf',p.ncf],['fc-subtotal',p.subtotal],['fc-itbis',p.itbis],['fc-total',p.total],['fc-desc',p.descripcion],['fc-fecha-emision',p.fechaEmision]].forEach(([id,v])=>{
-    if(v==null||v===''){ const el=document.getElementById(id); if(el) el.classList.add('fc-dudoso'); }
-    });
   document.getElementById('fc-proveedor').addEventListener('change', function(){
     document.getElementById('fc-proveedor-nuevo-wrap').style.display = this.value==='__nuevo__' ? '' : 'none';
   });
@@ -8819,7 +8627,6 @@ function confirmarCargaFacturaCompra(){
   }
   if(total<=0){ notify('error','Monto Inválido','El Total debe ser mayor a cero.'); return; }
 
-  const _seguirDup=()=>{
   // Duplicado: mismo N° de factura o NCF ya registrado, en Egresos o en CxP —
   // muy relevante aquí porque vas a cargar facturas viejas de varios meses atrás.
   const yaExisteEgreso = numFactura && S.egresos.some(e=>e.numFactura && e.numFactura.toUpperCase()===numFactura.toUpperCase());
@@ -8830,14 +8637,6 @@ function confirmarCargaFacturaCompra(){
     return;
   }
   _procederConFacturaCompra(proveedorSelVal,proveedorNombre,ncf,numFactura,fechaEmision,fechaVencimiento,desc,categoria,subtotal,itbis,total);
-  };
-  // Cuadre: Subtotal + ITBIS debe dar el Total (si no, puede haber un monto mal leído)
-  if(subtotal>0 && Math.abs(subtotal+itbis-total)>0.02){
-    icgConfirm(`Subtotal (${fmt(subtotal)}) + ITBIS (${fmt(itbis)}) = ${fmt(subtotal+itbis)}, pero el Total es ${fmt(total)}. ¿Quieres registrarla así?`,'⚠️ Los montos no cuadran','Sí, registrar así',true,'Corregir')
-      .then(ok=>{ if(ok) _seguirDup(); });
-    return;
-  }
-  _seguirDup();
 }
 
 function _procederConFacturaCompra(proveedorSelVal,proveedorNombre,ncf,numFactura,fechaEmision,fechaVencimiento,desc,categoria,subtotal,itbis,total){
